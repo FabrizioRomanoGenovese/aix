@@ -547,3 +547,106 @@ async def test_live_agy_session_shows_its_history_title(env):
     fake.panes[cid]["terminal_title_stripped"] = "Obsidian mobile git sync"
     await api.mgr.refresh()
     assert api.mgr.live[cid].public()["title"] == "Obsidian mobile git sync"
+
+
+# ---------------------------------------------------------------- one space per folder, tabs named after the topic
+
+
+async def test_a_session_joins_a_space_somebody_made_by_hand(env):
+    fake = env["fake"]
+    cwd = str(env["root"] / "proj")
+    fake.add_pane(cwd)  # a space opened in herdr itself: aixd never saw it being made
+    await env["api"].mgr.refresh()
+    r = await env["client"].post("/api/sessions", json={"agent": "claude", "cwd": cwd}, headers=H(env))
+    assert r.status == 200, await r.text()
+    methods = [m for m, _ in fake.calls]
+    assert "workspace.create" not in methods
+    assert [p["workspace_id"] for m, p in fake.calls if m == "tab.create"] == ["w1"]
+
+
+async def test_a_space_that_was_closed_is_not_remembered(env):
+    fake, c = env["fake"], env["client"]
+    cwd = str(env["root"] / "proj")
+    first = (await (await c.post("/api/sessions", json={"agent": "claude", "cwd": cwd}, headers=H(env))).json())["pane_id"]
+    await c.post(f"/api/panes/{first}/close", headers=H(env))
+    await until(lambda: first not in fake.panes)
+    r = await c.post("/api/sessions", json={"agent": "claude", "cwd": cwd}, headers=H(env))
+    assert r.status == 200
+    assert [m for m, _ in fake.calls].count("workspace.create") == 2  # the old space is gone: a fresh one, not a tab in nothing
+
+
+async def test_two_sessions_started_together_share_one_new_space(env):
+    cwd = str(env["root"] / "proj")
+    post = lambda: env["client"].post("/api/sessions", json={"agent": "claude", "cwd": cwd}, headers=H(env))  # noqa: E731
+    a, b = await asyncio.gather(post(), post())
+    assert (a.status, b.status) == (200, 200)
+    methods = [m for m, _ in env["fake"].calls]
+    assert methods.count("workspace.create") == 1 and methods.count("tab.create") == 1
+
+
+async def test_tabs_are_named_after_the_session_topic_and_a_typed_name_stays(env):
+    fake, mgr = env["fake"], env["api"].mgr
+    cwd = str(env["root"] / "proj")
+    a = fake.add_pane(cwd, agent="claude", session="s-a")
+    b = fake.add_pane(cwd, agent="claude", session="s-b")
+    fake.tab_labels[fake.panes[b]["tab_id"]] = "my notes"
+    fake.panes[a]["terminal_title_stripped"] = "Privacy review for aix"
+    fake.panes[b]["terminal_title_stripped"] = "Fix the build"
+    await mgr.refresh()
+    await mgr.sync_tab_titles()
+    assert fake.tab_labels[fake.panes[a]["tab_id"]] == "Privacy review for aix"
+    assert fake.tab_labels[fake.panes[b]["tab_id"]] == "my notes"
+    # the topic moves on, the tab follows
+    fake.panes[a]["terminal_title_stripped"] = "Merge the spaces"
+    await mgr.refresh()
+    await mgr.sync_tab_titles()
+    assert fake.tab_labels[fake.panes[a]["tab_id"]] == "Merge the spaces"
+    # and it is remembered across restarts, so the topic we wrote is still ours to change
+    saved = json.loads((env["api"].cfg.state_dir / "tab_titles.json").read_text())
+    assert saved == {fake.panes[a]["tab_id"]: "Merge the spaces"}
+
+
+async def test_a_name_typed_after_ours_is_respected(env):
+    fake, mgr = env["fake"], env["api"].mgr
+    a = fake.add_pane(str(env["root"] / "proj"), agent="claude", session="s-a")
+    tab = fake.panes[a]["tab_id"]
+    fake.panes[a]["terminal_title_stripped"] = "First topic"
+    await mgr.refresh()
+    await mgr.sync_tab_titles()
+    fake.tab_labels[tab] = "renamed by me"
+    fake.panes[a]["terminal_title_stripped"] = "Second topic"
+    await mgr.refresh()
+    await mgr.sync_tab_titles()
+    assert fake.tab_labels[tab] == "renamed by me"
+
+
+async def test_tidy_folds_spaces_about_one_folder_into_one_and_keeps_session_ids(env):
+    fake, mgr = env["fake"], env["api"].mgr
+    cwd, other = str(env["root"] / "proj"), str(env["root"] / "elsewhere")
+    a = fake.add_pane(cwd, agent="claude", session="s-a")
+    b = fake.add_pane(cwd, agent="claude", session="s-b")
+    c = fake.add_pane(other, agent="claude", session="s-c")
+    mgr.registry[b] = {"agent": "claude", "sid": "s-b", "cwd": cwd, "started": 0, "terminal_id": fake.panes[b]["terminal_id"]}
+    await mgr.refresh()
+    r = await env["client"].post("/api/tidy", json={}, headers=H(env))
+    assert r.status == 200, await r.text()
+    moved = (await r.json())["moved"]
+    assert [m["from"] for m in moved] == [b] and moved[0]["space"] == fake.panes[a]["workspace_id"]
+    new = moved[0]["to"]
+    assert new != b and fake.panes[new]["workspace_id"] == fake.panes[a]["workspace_id"] and b not in fake.panes
+    assert mgr.registry[new]["sid"] == "s-b" and b not in mgr.registry  # the session id followed the pane to its new id
+    assert fake.panes[c]["workspace_id"] != fake.panes[a]["workspace_id"]  # another folder stays where it was
+    again = await (await env["client"].post("/api/tidy", json={}, headers=H(env))).json()
+    assert again == {"moved": []}
+
+
+async def test_an_agent_that_leaves_the_shells_title_gets_its_history_title_not_the_path(env):
+    fake, mgr = env["fake"], env["api"].mgr
+    a = fake.add_pane(str(env["root"] / "proj"), agent="claude", session="s-a")
+    fake.panes[a]["terminal_title_stripped"] = "me@box:/home/me/proj"
+    await mgr.refresh()
+    await mgr.sync_tab_titles()
+    assert fake.tab_labels[fake.panes[a]["tab_id"]] == "1"  # nothing worth naming it yet
+    mgr.live[a].ref_title = "Plan the move"  # the history title arrives (aixd looks it up every ~30 s)
+    await mgr.sync_tab_titles()
+    assert fake.tab_labels[fake.panes[a]["tab_id"]] == "Plan the move"

@@ -21,6 +21,7 @@ aix — claude / codex / agy in herdr, controllable from your phone
   aix resume [query]         fuzzy-pick any past session (all three CLIs) and resume it
   aix ls                     live sessions
   aix sessions [query]       every session in the catalog
+  aix tidy                   fold herdr spaces about the same folder into one (one space per folder, one tab per agent)
 
   aix pair [name]            pair a phone (shows a QR code)      aix devices / aix unpair <name>
   aix daemon                 run aixd in the foreground           aix doctor / aix setup
@@ -121,6 +122,14 @@ cmd_pick() {
   esac
 }
 
+cmd_tidy() {
+  daemon_up || die "daemon not running (aix daemon, or enable services.aix)"
+  local r n
+  r="$(api POST /api/tidy '{}')" || die "tidy failed"
+  n="$(jq '.moved | length' <<<"$r")"
+  if [[ $n -eq 0 ]]; then echo "nothing to tidy: every folder has one space"; else jq -r '.moved[] | "\(.from) -> \(.to)"' <<<"$r"; echo "$n pane(s) moved"; fi
+}
+
 cmd_url() { tailscale status --self --json 2>/dev/null | jq -r '"https://" + (.Self.DNSName|rtrimstr("."))'; }
 
 case "${1:-}" in
@@ -128,6 +137,7 @@ case "${1:-}" in
   new|n)           shift; cmd_new "$@" ;;
   resume|r)        shift; cmd_resume "${1:-}" ;;
   ls|list)         cmd_ls ;;
+  tidy)            cmd_tidy ;;
   sessions|s)      shift; aixd catalog | { if [[ -n ${1:-} ]]; then grep -i -- "$1"; else cat; fi; } ;;
   pair)            aixd pair --name "${2:-phone}" ;;
   devices)         aixd devices ;;

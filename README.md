@@ -98,9 +98,25 @@ Laptop:
 | `aix resume [query]` | fuzzy-pick any past session of any CLI and resume it |
 | `herdr` | the multiplexer itself; phone-started sessions are here too |
 | `aix pair` / `aix devices` / `aix unpair <name>` | manage phones |
+| `aix tidy` | fold herdr spaces about the same folder into one (see below) |
 
 Phone: Inbox → tap a session. Type or hold the mic. Tap images to zoom. The terminal icon opens the
 raw pane.
+
+### How sessions are arranged in herdr
+
+One space per folder, one tab per agent, each tab named after what its session is about.
+
+- **A session you start through aix** (laptop, phone, or the remote controls) opens as a tab in the space that
+  already holds that folder, or in a new space named after the folder. Two started at once still share one
+  space. The space is looked up in herdr itself, so one you made by hand counts.
+- **Tabs are named after the session's topic** (what the agents list shows: the terminal title, or the history
+  title when the agent doesn't set one), and follow it as it changes. A tab still carrying herdr's number or the
+  agent's name is renamed; a name you typed is yours and is left alone (rename it back to its number to hand it
+  back).
+- **An agent you start by hand in a new herdr space** is not moved: aix does not rearrange what you are working
+  in. `aix tidy` folds such spaces into the first space for that folder (each agent becomes a tab; the processes
+  keep running, only their pane ids change). Spaces that mix folders are never touched.
 
 ## Physical controls
 
@@ -219,7 +235,7 @@ mode = "whisper"                  # "hold" = drive the CLI's own hold-to-talk /v
 aix                 laptop helper (bash)
 flake.nix           packages (aix, aixd, aix-remote), apps.build-apk, devShell, nixosModules.default
 nix/module.nix      NixOS module
-server/aixd/        daemon: herdr client, sessions, transcripts, prompts, fsguard, auth, voice, web
+server/aixd/        daemon: herdr client, sessions, layout, transcripts, prompts, fsguard, auth, voice, web
 server/aixremote/   physical controls: protocol server, controller, device profiles, window plug-in
 server/tests/       pytest suite, fake herdr, real captured fixtures
 android/            Kotlin + Compose app, build-nix.sh

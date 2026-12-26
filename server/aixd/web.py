@@ -113,6 +113,7 @@ class Api:
         r.add_get("/api/sessions", self.sessions)
         r.add_post("/api/sessions", self.new_session)
         r.add_post("/api/sessions/resume", self.resume)
+        r.add_post("/api/tidy", self.tidy)
         r.add_get("/api/history/{agent}/{sid}", self.history)
         r.add_post("/api/panes/{pane}/prompt", self.prompt)
         r.add_post("/api/panes/{pane}/choose", self.choose)
@@ -248,6 +249,10 @@ class Api:
             raise web.HTTPBadRequest(text="bad agent or session id")
         lv = await self.mgr.resume(agent, sid, b.get("model") or None, bool(b.get("force")))
         return _json(lv.public())
+
+    async def tidy(self, request):
+        """Fold spaces about the same folder into one."""
+        return _json(await self.mgr.tidy())
 
     async def history(self, request):
         agent, sid = request.match_info["agent"], request.match_info["sid"]

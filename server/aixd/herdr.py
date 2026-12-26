@@ -156,6 +156,16 @@ class Herdr:
             "tab.create", {"workspace_id": workspace_id, "cwd": cwd, "label": label, "focus": False, "env": env}
         )
 
+    async def rename_tab(self, tab_id: str, label: str) -> None:
+        await self.call("tab.rename", {"tab_id": tab_id, "label": label})
+
+    async def move_pane_to_space(self, pane_id: str, workspace_id: str) -> dict:
+        """Move a pane, with its running process, into a new tab of another space (herdr closes the space it
+        leaves when that empties). The pane gets a new id: the result's `move_result.pane.pane_id`."""
+        return await self.call(
+            "pane.move", {"pane_id": pane_id, "destination": {"type": "new_tab", "workspace_id": workspace_id}}
+        )
+
     async def start_agent(self, pane_id: str, kind: str, name: str, args: list[str], timeout_ms: int = 60000) -> dict:
         return await self.call(
             "agent.start",

@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import prompts
+from . import layout, prompts
 from .config import Config
 from .herdr import TOPOLOGY_EVENTS, Herdr, HerdrError, status_subscriptions
 from .transcripts import Catalog, SessionRef
@@ -52,9 +52,9 @@ class Live:
 
     def weak_title(self) -> bool:
         """The terminal title is just the agent's command line (agy titles its terminal
-        "agy --conversation <id>") or missing."""
+        "agy --conversation <id>"), the shell's own (`user@host:/path`), or missing."""
         t = (self.title or "").strip()
-        return not t or t.split()[0] in (self.agent, "agy", "codex", "claude", "gemini")
+        return not t or t.split()[0] in (self.agent, "agy", "codex", "claude", "gemini") or layout.is_shell_title(t)
 
     def shown_title(self) -> str | None:
         """The terminal title, or the title history shows when that one says nothing."""
@@ -126,6 +126,9 @@ class Manager:
         self._paths: dict[tuple[str, str], str] = {}
         self._ctx_reported: dict[str, tuple[str | None, float]] = {}
         self.workspaces: list[dict] = []
+        self.tabs: list[dict] = []
+        self._place_lock = asyncio.Lock()
+        self._tab_set = self._load_tab_names()  # tab id -> the label aix last gave it
 
     # ------------------------------------------------------------------ registry
 
@@ -319,6 +322,8 @@ class Manager:
         self.live = new
         if snap.get("workspaces") is not None:
             self.workspaces = snap["workspaces"]
+        if snap.get("tabs") is not None:
+            self.tabs = snap["tabs"]
         if changed:
             self.publish({"t": "live", "sessions": [lv.public() for lv in new.values()]})
         for lv in transitions:
@@ -394,6 +399,10 @@ class Manager:
                 changed = True
         if self.herdr_ok and await self._scan_logins():
             changed = True
+        try:
+            await self.sync_tab_titles()
+        except Exception:
+            log.exception("tab titles")
         if changed:
             self.publish({"t": "live", "sessions": [lv.public() for lv in self.live.values()]})
         if self.herdr_ok:
@@ -520,34 +529,74 @@ class Manager:
         return args
 
     async def _place(self, cwd: str, label: str) -> tuple[str, str]:
-        """Find or create the workspace for `cwd`; return (pane_id, terminal_id) of a fresh shell."""
-        ws_id = None
-        snap = await self.herdr.snapshot()
-        ws_for_cwd = self._workspace_map()
-        cand = ws_for_cwd.get(cwd)
-        if cand and any(w["workspace_id"] == cand for w in snap.get("workspaces", [])):
-            ws_id = cand
+        """One space per folder: a new tab in the space that already holds `cwd`, else a new space.
+        Returns (pane_id, terminal_id) of a fresh shell. What holds the folder is read from herdr itself, so
+        a space made by hand counts too, and a closed one is forgotten."""
         env = {"AIX": "1", **await asyncio.to_thread(desktop_env), **self.pane_env}
-        if ws_id:
-            r = await self.herdr.create_tab(ws_id, cwd, label, env)
-        else:
-            r = await self.herdr.create_workspace(cwd, os.path.basename(cwd.rstrip("/")) or cwd, env)
-            ws_id = r["workspace"]["workspace_id"]
-            self._set_workspace(cwd, ws_id)
+        async with self._place_lock:  # two sessions started together must not both make the space
+            ws_id = layout.space_for(await self.herdr.snapshot(), cwd)
+            if ws_id:
+                r = await self.herdr.create_tab(ws_id, cwd, label, env)
+            else:
+                r = await self.herdr.create_workspace(cwd, os.path.basename(cwd.rstrip("/")) or cwd, env)
         pane = r["root_pane"]
         return pane["pane_id"], pane.get("terminal_id", "")
 
-    def _workspace_map(self) -> dict[str, str]:
-        p = self.cfg.state_dir / "workspaces.json"
+    # ------------------------------------------------------------------ arrangement
+
+    def _load_tab_names(self) -> dict[str, str]:
         try:
-            return json.loads(p.read_text())
+            return json.loads((self.cfg.state_dir / "tab_titles.json").read_text())
         except (OSError, json.JSONDecodeError):
             return {}
 
-    def _set_workspace(self, cwd: str, ws_id: str) -> None:
-        m = self._workspace_map()
-        m[cwd] = ws_id
-        (self.cfg.state_dir / "workspaces.json").write_text(json.dumps(m, indent=1))
+    async def sync_tab_titles(self) -> None:
+        """Name each tab after the topic of the agent session in it (what the agents list shows). Only tabs
+        still carrying herdr's number, the agent's name or an earlier topic are touched: a name typed by
+        hand stays."""
+        if not self.herdr_ok or not self.tabs:
+            return
+        agent_names = {n.lower() for k, a in self.cfg.agents.items() for n in (k, a.get("label", ""), a.get("kind", "")) if n}
+        todo = layout.tab_renames(self.tabs, self.live.values(), agent_names, self._tab_set)
+        changed = False
+        for tab_id, title in todo.items():
+            try:
+                await self.herdr.rename_tab(tab_id, title)
+            except HerdrError as e:
+                log.debug("rename %s: %s", tab_id, e)
+                continue
+            self._tab_set[tab_id] = title
+            for t in self.tabs:
+                if t["tab_id"] == tab_id:
+                    t["label"] = title
+            changed = True
+        gone = [t for t in self._tab_set if t not in {x["tab_id"] for x in self.tabs}]
+        for t in gone:
+            del self._tab_set[t]
+        if changed or gone:
+            try:
+                (self.cfg.state_dir / "tab_titles.json").write_text(json.dumps(self._tab_set, indent=1))
+            except OSError:
+                log.warning("cannot save tab_titles.json")
+
+    async def tidy(self) -> dict:
+        """Fold spaces about the same folder into one (the first), each agent a tab of it. Running processes
+        keep running: herdr moves the terminal. For agents started by hand in a space of their own."""
+        snap = await self.herdr.snapshot()
+        moved: list[dict] = []
+        for pane_id, ws in layout.merge_plan(snap):
+            r = await self.herdr.move_pane_to_space(pane_id, ws)
+            new = ((r.get("move_result") or {}).get("pane") or {}).get("pane_id")
+            if new and new != pane_id:  # the pane has a new id: its session id has to follow it
+                if pane_id in self.registry:
+                    self.registry[new] = self.registry.pop(pane_id)
+                if pane_id in self._cleared:
+                    self._cleared[new] = self._cleared.pop(pane_id)
+            moved.append({"from": pane_id, "to": new or pane_id, "space": ws})
+        if moved:
+            self._save_registry()
+            await self.refresh()
+        return {"moved": moved}
 
     def _unique_name(self, agent: str, cwd: str) -> str:
         base = re.sub(r"[^a-z0-9_-]+", "-", f"{agent}-{os.path.basename(cwd.rstrip('/')).lower()}").strip("-")[:26]
