@@ -81,6 +81,8 @@
         };
       });
 
-      nixosModules.default = import ./nix/module.nix self;
+      # Same services either way, all as your user (nothing needs root): use one of the two.
+      nixosModules.default = import ./nix/nixos-module.nix self;
+      homeManagerModules.default = import ./nix/home-manager-module.nix self;
     };
 }

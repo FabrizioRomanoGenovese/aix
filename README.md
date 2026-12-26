@@ -42,31 +42,49 @@ recognizes coding agents: it knows whether each pane is `working`, `blocked` on 
 - **Step list.** The agent's to-do list (claude's todos, codex's plan, agy's steps) is pinned
   above the input: "2/5 steps · <current step>", tap for the whole list.
 
-## Install (NixOS)
+## Install (Nix)
+
+aix runs entirely as your user; nothing needs root. Pick one of two modules. They define the
+same services and the same `services.aix` options.
+
+**home-manager** (also writes `~/.config/aix/config.toml`):
 
 ```nix
 # flake.nix of your system
-inputs.aix.url = "path:/home/you/Downloads/aix";   # or a git URL
+inputs.aix.url = "github:FabrizioRomanoGenovese/aix";   # or path:/home/you/Downloads/aix
 # …
+home-manager.users.you = {
+  imports = [ aix.homeManagerModules.default ];
+  services.aix = {
+    enable = true;
+    roots = [ "~/Documents" "~/Downloads" ];
+    allowedLogins = [ "you@gmail.com" ];   # user-owned devices (optional)
+    allowedTags = [ "tag:mobile" ];        # tagged devices, e.g. your phone
+  };
+};
+```
+
+**NixOS only** (no home-manager; the units are installed for `user`):
+
+```nix
 modules = [
   aix.nixosModules.default
-  {
-    services.aix = {
-      enable = true;
-      user = "you";
-      roots = [ "~/Documents" "~/Downloads" ];
-      allowedLogins = [ "you@gmail.com" ];   # user-owned devices (optional)
-      allowedTags = [ "tag:mobile" ];        # tagged devices, e.g. your phone
-    };
-  }
+  { services.aix = { enable = true; user = "you"; allowedTags = [ "tag:mobile" ]; }; }
 ];
 ```
+
+`tailscale serve` runs as your user, so that user must be the Tailscale operator. The NixOS module
+sets that for you when `services.tailscale.enable` is on (`tailscaleOperator = false` to opt out). With
+home-manager, set it yourself: `services.tailscale.extraSetFlags = [ "--operator=you" ];`, or run
+`sudo tailscale set --operator=$USER`.
 
 This gives you:
 
 - user services `herdr-server` and `aixd`
-- a oneshot `aix-tailscale-serve` (`tailscale serve --bg --https=443 http://127.0.0.1:7878`)
+- user service `aix-tailscale-serve` (`tailscale serve --bg --https=443 http://127.0.0.1:7878`), which waits for Tailscale to be connected instead of failing when it is down
 - `aix`, `aixd`, `sox` and `pactl` installed for the user
+- the settings above: home-manager writes them to `~/.config/aix/config.toml`; the NixOS module
+  passes them to `aixd` in its environment, so edit `services.aix` rather than that file
 
 Without the module, use `nix run .#aix -- daemon` and run the `tailscale serve` line yourself.
 
