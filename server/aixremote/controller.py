@@ -515,33 +515,12 @@ class Controller:
         s = self.session()
         self.note("session", (s.get("name") or s.get("title") or s["pane_id"]) if s else "")
 
-    def _new_tab(self, workspace: str) -> bool:
-        """A new tab in the focused space, starting in the directory of the pane you came from."""
-        origin = self.panel.origin.get("pane")
-        cwd = next((p.get("cwd") for p in (self.snap or {}).get("panes", []) if p.get("pane_id") == origin), None) \
-            or os.path.expanduser("~/Documents")
-        try:
-            made = self.herdr.create_tab(workspace, cwd)
-        except (HerdrError, OSError) as e:
-            self.say("could not open a tab", str(e))
-            return False
-        self.note("new tab", os.path.basename(cwd.rstrip("/")) or cwd)
-        made = made if isinstance(made, dict) else {}
-        # it was asked to take the focus; this makes sure of it (and of its pane)
-        for fn, ident in ((self.herdr.focus_workspace, workspace), (self.herdr.focus_tab, (made.get("tab") or {}).get("tab_id")),
-                          (self.herdr.focus_pane, (made.get("root_pane") or {}).get("pane_id"))):
-            if ident:
-                try:
-                    fn(ident)
-                except (HerdrError, OSError) as e:
-                    log.warning("could not focus the new tab (%s): %s", ident, e)
-        return True
-
     def _panel_enter(self) -> None:
         cur = self.panel.current()
         if cur and cur[1][0] == "newtab":
-            if not self._new_tab(cur[1][1]):
-                return  # stay in the panel, like a session that would not start
+            self.panel.pick_agent_for_tab(cur[1][1])
+            self._panel_draw()
+            return  # which agent is asked next
         elif cur and cur[1][0] in ("newhere", "newfolder", "dir", "usefolder"):
             self._new_step(cur[1])
             return  # the walk goes on in the panel

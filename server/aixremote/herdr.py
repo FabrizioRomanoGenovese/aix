@@ -73,13 +73,6 @@ class Herdr:
     def scroll(self, pane: str, offset: int) -> None:
         self.call("pane.scroll", {"pane_id": pane, "offset_from_bottom": max(0, int(offset))})
 
-    def create_tab(self, workspace: str, cwd: str | None = None) -> dict:
-        """A new tab (one shell pane) in `workspace`. Returns {"tab": {...}, "root_pane": {...}}."""
-        params = {"workspace_id": workspace, "focus": True}
-        if cwd:
-            params["cwd"] = cwd
-        return self.call("tab.create", params)
-
     def send_text(self, pane: str, text: str) -> None:
         """Raw bytes to the pane's program (escape sequences included)."""
         self.call("pane.send_text", {"pane_id": pane, "text": text})

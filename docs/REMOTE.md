@@ -122,7 +122,7 @@ when it opens and hands it straight back to aix.
 | --- | --- |
 | Dial | Move through the current group (one detent = one item). |
 | `talk` | Next group: spaces, tabs, agents, new. |
-| `approve` | Enter: keep the new place and return to the session. On the last entry of `tabs` (`+ new tab`): open a tab in the focused space, in the directory of the pane you came from, and go to it (a plain shell; the keys act on agent panes only). In `new`: see below. |
+| `approve` | Enter: keep the new place and return to the session. On the last entry of `tabs` (`+ new tab`): ask which agent to start (claude / codex / agy) in the folder of the focused space, open it in a new tab and go to it, ready for dictation. `deny` returns to the list. In `new`: see below. |
 | `deny` | Back: return to where you were, close the overlay. Inside the `new` walk: one step back (see below). |
 | Dial click | Back to the session, keeping the place the dial moved to. |
 | Dial double click | Picker for the highlighted agent; closing it returns to the panel. |

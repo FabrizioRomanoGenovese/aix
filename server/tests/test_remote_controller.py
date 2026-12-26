@@ -116,7 +116,6 @@ class FakeWin:
 class FakeHerdr:
     def __init__(self, snap):
         self.snap, self.calls = snap, []
-        self.new_tab = {"tab": {"tab_id": "w1:t2"}, "root_pane": {"pane_id": "w1:p9"}}
 
     def snapshot(self):
         return self.snap
@@ -147,12 +146,6 @@ class FakeHerdr:
 
     def close_pane(self, pane):
         self.calls.append(("close", pane))
-
-    def create_tab(self, workspace, cwd=None):
-        self.calls.append(("newtab", workspace, cwd))
-        if isinstance(self.new_tab, Exception):
-            raise self.new_tab
-        return self.new_tab
 
 
 def _dirs(path, parent, *names, git=()):
@@ -937,24 +930,31 @@ class PanelMode(ControllerCase):
         self.assertEqual(self.herdr.calls, [])
         self.assertIn("+ new tab in aix", self.picker.shown[-1])
 
-    def test_enter_on_it_opens_a_tab_in_the_focused_space_and_goes_there(self):
+    def test_enter_on_it_asks_which_agent(self):
         self.tabs_new_entry()
         self.press("approve")
-        self.assertEqual(self.herdr.calls, [("newtab", "w1", "/home/x"), ("workspace", "w1"), ("tab", "w1:t2"), ("pane", "w1:p9")])
+        self.assertEqual([label for label, _ in self.ctl.panel.items()], ["start claude", "start codex", "start agy"])
+        self.assertEqual((self.ctl.mode, self.herdr.calls, self.aix.calls), ("panel", [], []))
+
+    def test_picking_the_agent_starts_it_in_that_folder_and_leaves_the_panel(self):
+        self.tabs_new_entry()
+        self.press("approve")
+        self.press("approve")
+        self.assertIn(("new", "claude", "/home/x"), self.aix.calls)
         self.assertEqual((self.ctl.mode, self.picker.is_open), ("session", False))
 
-    def test_a_tab_that_cannot_be_made_keeps_you_in_the_panel(self):
+    def test_back_from_the_agents_returns_to_the_new_tab_entry(self):
         self.tabs_new_entry()
-        self.herdr.new_tab = br.HerdrError("workspace_not_found", "gone")
         self.press("approve")
-        self.assertEqual(self.ctl.mode, "panel")
+        self.press("deny")
+        self.assertEqual((self.ctl.panel.name, self.ctl.panel.current()[0]), ("tabs", "+ new tab in aix"))
 
     def test_a_new_tab_without_a_known_directory_starts_in_documents(self):
         self.herdr.snap = dict(SNAP, panes=[dict(p, cwd=None) for p in SNAP["panes"]])
         self.ctl.refresh()
         self.tabs_new_entry()
         self.press("approve")
-        self.assertEqual(self.herdr.calls[0], ("newtab", "w1", os.path.expanduser("~/Documents")))
+        self.assertEqual(self.ctl.panel.folder, os.path.expanduser("~/Documents"))
 
     def new_session_in_the_panel(self):
         self.enter_panel()

@@ -92,7 +92,7 @@ class Panel:
         self.stage = "where"  # where | browse | agent
         self.listing: dict | None = None  # aixd's answer for the folder being browsed
         self.folder = ""  # the folder the session will start in (once chosen)
-        self.via = "here"  # how the folder was chosen: here | browse (back goes the same way)
+        self.via = "here"  # how the folder was chosen: here | browse | tabs (back goes the same way)
 
     @property
     def name(self) -> str:
@@ -150,8 +150,23 @@ class Panel:
     def pick_folder(self, path: str, via: str) -> None:
         self.stage, self.folder, self.via, self.cursor = "agent", path, via, 0
 
+    def pick_agent_for_tab(self, workspace: str) -> None:
+        """'+ new tab' asks which agent to start there: a bare shell is no use without a keyboard. The folder
+        is that space's: the pane you came from, else the one in its active tab."""
+        active = next((w.get("active_tab_id") for w in self.snap.get("workspaces", []) if w["workspace_id"] == workspace), None)
+        panes = sorted((p for p in self.snap.get("panes", []) if p.get("workspace_id") == workspace and p.get("cwd")),
+                       key=lambda p: (p["pane_id"] != self.origin.get("pane"), p.get("tab_id") != active))
+        self.group = self.GROUPS.index("new")
+        self.pick_folder(panes[0]["cwd"] if panes else os.path.expanduser("~/Documents"), "tabs")
+
     def back_from_agent(self) -> None:
-        """Out of the agent list: back to the listing you chose the folder in, or to the first question."""
+        """Out of the agent list: back to where you came from (the '+ new tab' entry, the folder listing, or
+        the first question)."""
+        if self.via == "tabs":
+            self.group = self.GROUPS.index("tabs")
+            self._reset_new()
+            self.cursor = len(self.items()) - 1  # "+ new tab" ends the list
+            return
         self.stage, self.cursor = ("browse" if self.via == "browse" and self.listing else "where"), 0
 
     def back_to_where(self) -> None:
