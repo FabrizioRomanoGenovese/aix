@@ -1,0 +1,13 @@
+result
+result-*
+__pycache__/
+*.egg-info/
+.pytest_cache/
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/.kotlin/
+dist/
+keystore/
+dist/

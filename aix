@@ -1,0 +1,145 @@
+#!/usr/bin/env bash
+# aix — claude / codex / agy sessions you can drive from the laptop *and* the phone.
+#
+# Every agent runs in a herdr pane (herdr = tmux-like multiplexer that understands
+# coding agents). On the laptop you just use herdr. The aixd daemon exposes the same
+# panes to the aix Android app over Tailscale, so one session is live on both.
+
+set -euo pipefail
+
+SOCK="${AIX_SOCKET:-$(aixd socket 2>/dev/null || echo "${XDG_STATE_HOME:-$HOME/.local/state}/aix/aixd.sock")}"
+
+die() { printf 'aix: %s\n' "$*" >&2; exit 1; }
+have() { command -v "$1" >/dev/null 2>&1; }
+
+usage() {
+  cat <<EOF
+aix — claude / codex / agy in herdr, controllable from your phone
+
+  aix                        pick: jump to a live session, start one, or resume any past one
+  aix new <agent> [dir] [-m MODEL]   start claude|codex|agy in dir (default: current dir)
+  aix resume [query]         fuzzy-pick any past session (all three CLIs) and resume it
+  aix ls                     live sessions
+  aix sessions [query]       every session in the catalog
+
+  aix pair [name]            pair a phone (shows a QR code)      aix devices / aix unpair <name>
+  aix daemon                 run aixd in the foreground           aix doctor / aix setup
+  aix setup-whisper [model]  download the local transcription model (fallback voice path)
+  aix usage [--refresh]      plan usage (5-hour / weekly / credits) of all three CLIs
+                             --toggle hides/shows the bars in herdr's sidebar (prefix+u)
+  aix url                    the URL the phone uses
+  aix apk                    path where the phone app's APK is served from
+
+Inside herdr: your usual herdr keys. Sessions started from the phone show up there too.
+EOF
+}
+
+# ---------------------------------------------------------------- daemon API
+
+api() {  # api METHOD PATH [JSON]   (over aixd's unix socket: only your user can use it)
+  local m="$1" p="$2" body="${3:-}" out code
+  local args=(-sS -X "$m" --unix-socket "$SOCK" -w '\n%{http_code}')
+  [[ -n $body ]] && args+=(-H 'Content-Type: application/json' --data-binary "$body")
+  out="$(curl "${args[@]}" "http://aixd$p" 2>&1)" || die "daemon not reachable on $SOCK (start it: aix daemon, or enable services.aix)"
+  code="${out##*$'\n'}"; out="${out%$'\n'*}"
+  if [[ $code != 2* ]]; then
+    printf '%s\n' "$out" | jq -r '.message // .' >&2 2>/dev/null || printf '%s\n' "$out" >&2
+    return 1
+  fi
+  printf '%s\n' "$out"
+}
+
+daemon_up() { curl -fsS -m 1 --unix-socket "$SOCK" http://aixd/healthz >/dev/null 2>&1; }
+
+# ---------------------------------------------------------------- herdr
+
+attach_pane() {  # focus the pane, then open (or switch) the herdr TUI
+  local pane="$1"
+  aixd focus "$pane" >/dev/null 2>&1 || true
+  if [[ ${HERDR_ENV:-} == 1 ]]; then
+    return 0   # already inside herdr: the focus switch is enough
+  fi
+  exec herdr
+}
+
+# ---------------------------------------------------------------- commands
+
+cmd_new() {
+  local agent="${1:-}" dir="${2:-$PWD}" model=""
+  [[ -n $agent ]] || die "usage: aix new <claude|codex|agy> [dir] [-m model]"
+  shift || true; [[ $# -gt 0 && $1 != -* ]] && shift
+  while [[ $# -gt 0 ]]; do case "$1" in -m|--model) model="$2"; shift 2 ;; *) die "unknown option $1" ;; esac; done
+  dir="$(cd "$dir" && pwd -P)" || die "no such directory"
+  local body; body="$(jq -nc --arg a "$agent" --arg c "$dir" --arg m "$model" '{agent:$a,cwd:$c} + (if $m=="" then {} else {model:$m} end)')"
+  local live; live="$(api POST /api/sessions "$body")" || exit 1
+  attach_pane "$(jq -r .pane_id <<<"$live")"
+}
+
+pick_catalog() {  # prints "agent<TAB>sid" of the chosen session
+  have fzf || die "fzf is needed for interactive picking"
+  aixd catalog --tsv | awk -F'\t' '{printf "%s\t%s\t%-6s %s  %-50.50s  %s\n",$1,$2,$1,$3,$5,$4}' |
+    fzf --delimiter=$'\t' --with-nth=3 --reverse --height=70% --prompt='resume> ' \
+        --query="${1:-}" --header='every claude / codex / agy session · enter: resume' |
+    cut -f1,2
+}
+
+cmd_resume() {
+  local sel agent sid live
+  sel="$(pick_catalog "${1:-}")" || exit 0
+  [[ -n $sel ]] || exit 0
+  agent="${sel%%$'\t'*}"; sid="${sel#*$'\t'}"
+  local err; err="$(mktemp)"; trap 'rm -f "$err"' EXIT
+  if ! live="$(api POST /api/sessions/resume "$(jq -nc --arg a "$agent" --arg s "$sid" '{agent:$a,sid:$s}')" 2>"$err")"; then
+    if grep -q 'resume anyway' "$err"; then
+      read -rp "That session was active in the last few seconds somewhere else. Resume anyway? [y/N] " yn
+      [[ $yn == [yY]* ]] || exit 0
+      live="$(api POST /api/sessions/resume "$(jq -nc --arg a "$agent" --arg s "$sid" '{agent:$a,sid:$s,force:true}')")" || exit 1
+    else
+      cat "$err" >&2; exit 1
+    fi
+  fi
+  attach_pane "$(jq -r .pane_id <<<"$live")"
+}
+
+cmd_ls() {
+  api GET /api/sessions | jq -r '.live[] | "\(.pane_id)\t\(.agent)\t\(.status)\t\(.cwd)\t\(.title // "")"' | column -t -s $'\t'
+}
+
+cmd_pick() {
+  have fzf || { usage; exit 0; }
+  daemon_up || die "daemon not running (aix daemon, or enable services.aix); plain herdr still works: run herdr"
+  local sel
+  sel="$({
+    api GET /api/sessions | jq -r '.live[] | "live\t\(.pane_id)\t● \(.status|.[0:7]) \(.agent)  \(.title // "")  \(.cwd)"'
+    for a in claude codex agy; do printf 'new\t%s\t+ new %s in %s\n' "$a" "$a" "$PWD"; done
+    printf 'resume\t-\t↺ resume a past session…\n'
+  } | fzf --delimiter=$'\t' --with-nth=3 --reverse --height=50% --prompt='aix> ')" || exit 0
+  case "${sel%%$'\t'*}" in
+    live)   local rest="${sel#*$'\t'}"; attach_pane "${rest%%$'\t'*}" ;;
+    new)    local rest="${sel#*$'\t'}"; cmd_new "${rest%%$'\t'*}" "$PWD" ;;
+    resume) cmd_resume ;;
+  esac
+}
+
+cmd_url() { tailscale status --self --json 2>/dev/null | jq -r '"https://" + (.Self.DNSName|rtrimstr("."))'; }
+
+case "${1:-}" in
+  "")              cmd_pick ;;
+  new|n)           shift; cmd_new "$@" ;;
+  resume|r)        shift; cmd_resume "${1:-}" ;;
+  ls|list)         cmd_ls ;;
+  sessions|s)      shift; aixd catalog | { if [[ -n ${1:-} ]]; then grep -i -- "$1"; else cat; fi; } ;;
+  pair)            aixd pair --name "${2:-phone}" ;;
+  devices)         aixd devices ;;
+  unpair)          [[ -n ${2:-} ]] || die "usage: aix unpair <name|id>"; aixd unpair "$2" ;;
+  daemon)          shift; exec aixd serve "$@" ;;
+  doctor)          exec aixd doctor ;;
+  usage|u)         shift; exec aixd usage "$@" ;;
+  setup)           shift; exec aixd setup "$@" ;;
+  url)             cmd_url ;;
+  setup-whisper)   d="${XDG_DATA_HOME:-$HOME/.local/share}/aix/models"; mkdir -p "$d"; cd "$d"
+                   whisper-cpp-download-ggml-model "${2:-large-v3-turbo}" && echo "model in $d (set whisper_model in config.toml if you picked another one)" ;;
+  apk)             echo "${XDG_DATA_HOME:-$HOME/.local/share}/aix/aix.apk" ;;
+  -h|--help|help)  usage ;;
+  *)               die "unknown command '$1' (aix help)" ;;
+esac

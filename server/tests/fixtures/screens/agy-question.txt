@@ -1,0 +1,28 @@
+❯ agy
+
+      ▄▀▀▄        Antigravity CLI 1.5.29
+     ▀▀▀▀▀▀       {{ACCOUNT_EMAIL}} (Google AI Pro)
+    ▀▀▀▀▀▀▀▀      Gemini Neon (Medium)
+   ▄▀▀    ▀▀▄     /tmp/claude-1000/s/468475165097/scratchpad/h/proj
+  ▄▀▀      ▀▀▄
+
+────────────────────────────────────────────────────────────
+> Use your ask-the-user question tool to ask me which color I prefer, with options red, green, blue. Do nothing else.
+
+▸ Thought for 3s, 181 tokens
+  Target question targets color preference. Initial instinct suggests presenting a raw list, but option formatting...
+
+? Which color do you prefer?
+
+Question
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+Question 1/1: Which color do you prefer?
+
+> 1. red
+  2. green
+  3. blue
+  4. Write-in...
+
+  ↑/↓ Navigate · enter Select · esc Skip
+esc to cancel                                               auto · Gemini Neon · medium · AI: 17 (/credits to add more)

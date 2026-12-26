@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "aixd"
+version = "0.1.0"
+description = "aix daemon: phone control of claude / codex / agy sessions running in herdr"
+requires-python = ">=3.11"
+dependencies = ["aiohttp>=3.9"]
+
+[project.scripts]
+aixd = "aixd.__main__:main"
+aix-remote = "aixremote.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["aixd*", "aixremote*"]
+
+[tool.setuptools.package-data]
+aixd = ["static/*"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]

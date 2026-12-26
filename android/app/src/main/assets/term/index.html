@@ -1,0 +1,129 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<link rel="stylesheet" href="xterm.css">
+<style>
+  html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; }
+  /* the pane keeps the laptop's size: it is scaled to fit and can be panned */
+  #wrap { position: absolute; inset: 0; overflow: auto; -webkit-overflow-scrolling: touch; }
+  #t { display: inline-block; padding: 4px; }
+  /* touches pan the wrapper instead of going to xterm (input comes from the keyboard) */
+  #t .xterm-screen, #t .xterm-viewport { pointer-events: none; }
+  #t .xterm-viewport { overflow: hidden !important; }
+</style>
+</head>
+<body>
+<div id="wrap"><div id="t"></div></div>
+<script src="xterm.js"></script>
+<script>
+  const params = new URLSearchParams(location.search);
+  document.body.style.background = params.get('bg') || '#101114';
+  const wrap = document.getElementById('wrap');
+  let font = 10, fitMode = true, cols = 120, rows = 40;
+  const term = new Terminal({
+    fontFamily: 'monospace',
+    fontSize: font,
+    cols, rows,
+    cursorBlink: true,
+    scrollback: 0, // herdr sends whole screens, not a scrolling stream
+    allowProposedApi: true,
+    theme: {
+      background: params.get('bg') || '#101114',
+      foreground: params.get('fg') || '#e8e8ea',
+      cursor: params.get('cur') || '#d97757',
+      selectionBackground: params.get('sel') || '#3a3e46',
+    },
+  });
+  term.open(document.getElementById('t'));
+
+  // follow the bottom (the prompt box) unless the user has panned up
+  let follow = true;
+  wrap.addEventListener('scroll', () => {
+    follow = wrap.scrollTop + wrap.clientHeight >= wrap.scrollHeight - 8;
+  });
+  function toBottom() { if (follow) wrap.scrollTop = wrap.scrollHeight; }
+
+  function cellRatio() {
+    const d = term._core._renderService.dimensions;
+    const w = d && d.css && d.css.cell && d.css.cell.width;
+    return w ? w / term.options.fontSize : 0.6;
+  }
+  function layout() {
+    if (fitMode) {
+      const avail = wrap.clientWidth - 10;
+      font = Math.max(4, Math.min(22, Math.floor((avail / cols / cellRatio()) * 10) / 10));
+      term.options.fontSize = font;
+      // the ratio is only exact after a render at this size: refine once
+      const f2 = Math.max(4, Math.min(22, Math.floor((avail / cols / cellRatio()) * 10) / 10));
+      if (f2 !== font) { font = f2; term.options.fontSize = font; }
+    } else {
+      term.options.fontSize = font;
+    }
+    // re-measure the glyphs: a measurement taken while the view was 0×0 draws nothing
+    try { term._core._charSizeService.measure(); } catch (e) {}
+    term.refresh(0, term.rows - 1);
+    follow = true;
+    setTimeout(toBottom, 0);
+  }
+
+  // keystrokes -> Kotlin -> aixd -> herdr pane
+  let ctrlNext = false;
+  window.aixCtrl = (on) => { ctrlNext = on; };
+  term.onData(d => {
+    if (ctrlNext && d.length === 1 && /[a-z@\[\]\\^_]/i.test(d)) {
+      ctrlNext = false; Aix.ctrlUsed();
+      d = String.fromCharCode(d.toUpperCase().charCodeAt(0) & 0x1f);
+    }
+    Aix.input(d);
+  });
+  term.onBinary(d => Aix.input(d));
+  window.addEventListener('resize', () => setTimeout(layout, 50));
+
+  // the pane's real size, from aixd
+  window.aixSize = (c, r) => { cols = c; rows = r; term.resize(c, r); layout(); };
+  // bytes from the pane (base64, batched by Kotlin)
+  window.aixWrite = (b64) => {
+    const bin = atob(b64);
+    const u8 = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+    term.write(u8, toBottom);
+  };
+  window.aixReset = () => term.reset();
+  // Back hides the keyboard but leaves xterm's textarea focused, and focusing it again
+  // does nothing: blur first so the focus is new and the WebView asks for the keyboard
+  window.aixFocus = () => { term.blur(); term.focus(); };
+  // -1 / +1 zoom out / in; 0 back to fit-width
+  window.aixZoom = (d) => {
+    if (d === 0) fitMode = true;
+    else { fitMode = false; font = Math.max(4, Math.min(28, Math.round(font + d))); }
+    layout();
+    return fitMode ? 'fit' : String(font);
+  };
+  // tell aixd (its log) what the page sees: the only window into the phone's WebView
+  let reports = 0;
+  function report(why) {
+    if (reports++ > 6 || !Aix.debug) return;
+    const d = term._core._renderService.dimensions;
+    Aix.debug(JSON.stringify({ why, w: wrap.clientWidth, h: wrap.clientHeight, iw: innerWidth, font,
+      cols: term.cols, rows: term.rows, cell: d && d.css && d.css.cell, sh: wrap.scrollHeight, st: wrap.scrollTop,
+      text: (document.querySelector('.xterm-rows') || {}).textContent?.length }));
+  }
+  window.onerror = (msg, src, line) => { if (Aix.debug) Aix.debug('error: ' + msg + ' @' + line); };
+  let wrote = false;
+  const write0 = window.aixWrite;
+  window.aixWrite = (b64) => { write0(b64); if (!wrote) { wrote = true; setTimeout(() => report('first frame'), 300); setTimeout(() => report('+3s'), 3000); } };
+  // start only once the WebView has a size (it is created before Compose lays it out)
+  // (give up waiting after ~1s: a page that never gets a size must still show something)
+  let tries = 0;
+  (function boot() {
+    if ((!wrap.clientWidth || !wrap.clientHeight) && tries++ < 20) return setTimeout(boot, 50);
+    try { layout(); } catch (e) { if (Aix.debug) Aix.debug('layout: ' + e); }
+    Aix.ready(cols, rows);
+    if (!wrap.clientWidth) report('booted without a size');
+  })();
+  if (window.ResizeObserver) new ResizeObserver(() => { try { layout(); } catch (e) {} }).observe(wrap);
+</script>
+</body>
+</html>

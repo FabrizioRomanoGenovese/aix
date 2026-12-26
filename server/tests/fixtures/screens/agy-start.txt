@@ -1,0 +1,13 @@
+Accessing workspace:
+
+/tmp/claude-1000/-home-user-Downloads-aix/536c07b4-a1d4-415e-82de-8ba094c9ff55/scratchpad/probe-proj
+
+Do you trust the contents of this project?
+
+Antigravity CLI requires permission to read, edit, and execute files here.
+
+> Yes, I trust this folder
+  No, exit
+
+  ↑/↓ Navigate · enter Confirm
+                                                                                            auto · Gemini Neon · high
