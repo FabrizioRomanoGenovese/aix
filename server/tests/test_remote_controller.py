@@ -191,6 +191,18 @@ class FakeAix:
         self.calls.append(("new", agent, cwd))
         return self.started
 
+    past, resume_error = [], None
+
+    def history(self, agent):
+        self.calls.append(("history", agent))
+        return self.past
+
+    def resume(self, agent, sid, force=False):
+        self.calls.append(("resume", agent, sid, force))
+        if self.resume_error and not force:
+            raise self.resume_error
+        return self.started
+
     def fs(self, path):
         self.calls.append(("fs", path))
         if isinstance(self.tree, Exception):
@@ -714,10 +726,10 @@ class PanelMode(ControllerCase):
     def test_key1_jumps_between_groups(self):
         self.enter_panel()
         groups = []
-        for _ in range(4):
+        for _ in range(5):
             self.press("talk")
             groups.append(self.ctl.panel.name)
-        self.assertEqual(groups, ["tabs", "agents", "new", "spaces"])  # tabs come right after spaces
+        self.assertEqual(groups, ["tabs", "agents", "new", "history", "spaces"])  # tabs come right after spaces
 
     def test_back_returns_to_where_you_were_and_closes_the_overlay(self):
         self.enter_panel()
@@ -765,6 +777,53 @@ class PanelMode(ControllerCase):
             self.press("dial_right")  # two clicks: claude -> codex -> agy
         self.press("approve")
         self.assertEqual(self.aix.calls, [("new", "agy", "/home/x")])
+
+    PAST = [{"id": "aaaaaaaa-1", "title": "fix the\nbuild", "cwd": "/home/x/aix", "updated": 0, "live": None},
+            {"id": "bbbbbbbb-2", "title": "running", "cwd": "/home/x/lean", "updated": 0,
+             "live": {"pane_id": "w2:p1", "status": "working"}}]
+
+    def history_group(self, agent_clicks=0):
+        self.ctl.NEW_PANE_WAIT_S = 0
+        self.aix.past = self.PAST
+        self.enter_panel()
+        for _ in range(4):
+            self.press("talk")
+        self.click_down(agent_clicks)
+        self.press("approve")
+
+    def test_history_lists_an_agents_sessions_and_back_returns_to_the_agents(self):
+        self.history_group(agent_clicks=2)
+        self.assertEqual(self.aix.calls, [("history", "agy")])
+        self.assertEqual(len(self.rows()), 2)
+        self.assertIn("aix: fix the build", self.rows()[0])
+        self.assertTrue(self.rows()[1].endswith("[working]"))
+        self.press("deny")
+        self.assertEqual(self.rows(), ["claude sessions", "codex sessions", "agy sessions"])
+        self.assertEqual(self.ctl.panel.cursor, 2)
+
+    def test_history_resumes_a_past_session(self):
+        self.history_group()
+        self.press("approve")
+        self.assertEqual(self.aix.calls[-1], ("resume", "claude", "aaaaaaaa-1", False))
+        self.assertIn(("pane", "w9:p1"), self.herdr.calls)
+        self.assertEqual(self.ctl.mode, "session")
+
+    def test_history_goes_to_a_running_session_without_resuming(self):
+        self.history_group()
+        self.click_down(1)
+        self.press("approve")
+        self.assertEqual(self.aix.calls, [("history", "claude")])
+        self.assertIn(("pane", "w2:p1"), self.herdr.calls)
+        self.assertEqual(self.ctl.mode, "session")
+
+    def test_history_asks_before_resuming_a_session_active_elsewhere(self):
+        self.history_group()
+        self.aix.resume_error = br.AixError(409, {"message": "active just now; resume anyway?"})
+        self.press("approve")
+        self.assertEqual(self.ctl.mode, "panel")
+        self.press("approve")
+        self.assertEqual(self.aix.calls[-1], ("resume", "claude", "aaaaaaaa-1", True))
+        self.assertEqual(self.ctl.mode, "session")
 
     def new_group(self):
         self.ctl.NEW_PANE_WAIT_S = 0  # these tests never list the new pane: don't wait for it
@@ -861,7 +920,7 @@ class PanelMode(ControllerCase):
 
     def test_leaving_the_new_group_forgets_a_walk_half_done(self):
         self.browse_to("aix")
-        for _ in range(4):
+        for _ in range(5):
             self.press("talk")  # the groups wrap around to new again
         self.assertEqual((self.ctl.panel.name, self.ctl.panel.stage), ("new", "where"))
 

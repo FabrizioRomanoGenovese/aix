@@ -6,6 +6,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+import time
 
 log = logging.getLogger("aixremote.models")
 
@@ -72,13 +73,25 @@ def tilde(path: str) -> str:
     return "~" + path[len(home):] if path == home or path.startswith(home + "/") else path
 
 
+def past_label(s: dict) -> str:
+    """One past session: when, folder, title; a live one ends in its [status]."""
+    title = " ".join("".join(c if c.isprintable() else " " for c in s.get("title") or "").split())
+    when = time.strftime("%d %b", time.localtime(s.get("updated") or 0))
+    folder = os.path.basename((s.get("cwd") or "").rstrip("/")) or "?"
+    live = s.get("live")
+    return f"{when}  {folder}: {title or s['id'][:8]}" + (f"  [{live.get('status', '')}]" if live else "")
+
+
 class Panel:
-    """A cursor over herdr's spaces, tabs and agents (plus 'new'), built from a snapshot.
+    """A cursor over herdr's spaces, tabs and agents (plus 'new' and 'history'), built from a snapshot.
+
+    'history' is every past session, one list per agent: which agent -> which session. The lists come
+    from aixd, so the controller fetches them.
 
     'new' is a short walk: where (this folder / another folder) -> [browse] -> which agent. The
     walk's state is here; the folder listings come from aixd, so the controller fetches them."""
 
-    GROUPS = ("spaces", "tabs", "agents", "new")
+    GROUPS = ("spaces", "tabs", "agents", "new", "history")
 
     def __init__(self, snap: dict, new_agents: list[str], origin: dict, cwd: str = ""):
         self.snap, self.new_agents, self.origin, self.cwd = snap, new_agents, origin, cwd
@@ -86,7 +99,21 @@ class Panel:
         self.group = 0
         self.cursor = 0
         self._reset_new()
+        self._reset_history()
         self._reset_cursor()
+
+    def _reset_history(self) -> None:
+        self.past_agent = ""  # whose sessions are listed ("" = still choosing the agent)
+        self.past: list[dict] = []  # aixd's catalog entries for that agent, newest first
+
+    def show_history(self, agent: str, sessions: list[dict]) -> None:
+        self.past_agent, self.past, self.cursor = agent, sessions, 0
+
+    def back_from_history(self) -> None:
+        """Out of an agent's sessions, to the agent list, on the agent you came from."""
+        agent = self.past_agent
+        self._reset_history()
+        self.cursor = self.new_agents.index(agent) if agent in self.new_agents else 0
 
     def _reset_new(self) -> None:
         self.stage = "where"  # where | browse | agent
@@ -119,6 +146,10 @@ class Panel:
             if ws:
                 tabs.append((f"+ new tab in {labels.get(ws, 'this space')}", ("newtab", ws)))
             return tabs
+        if self.name == "history":
+            if not self.past_agent:
+                return [(f"{a} sessions", ("history", a)) for a in self.new_agents]
+            return [(past_label(s), ("resume", s["id"])) for s in self.past]
         if self.stage == "where":
             where = os.path.basename(self.here.rstrip("/")) or self.here
             return [(f"new session in {where}  (this folder)", ("newhere", self.here)),
@@ -134,7 +165,9 @@ class Panel:
         return [(f"start {a}", ("new", a)) for a in self.new_agents]
 
     def subtitle(self) -> str:
-        """The line under the group names: where the 'new' walk stands."""
+        """The line under the group names: where the 'new' or 'history' walk stands."""
+        if self.name == "history":
+            return f"{self.past_agent}, newest first" if self.past_agent else ""
         if self.name != "new" or self.stage == "where":
             return ""
         if self.stage == "agent":
@@ -181,6 +214,7 @@ class Panel:
     def next_group(self) -> None:
         self.group = (self.group + 1) % len(self.GROUPS)
         self._reset_new()  # leaving 'new' abandons a walk half done
+        self._reset_history()
         self._reset_cursor()
 
     def move(self, step: int) -> tuple[str, str] | None:
@@ -217,7 +251,7 @@ class Panel:
             out.append(f"\x1b[7m ▶ {label.ljust(cols - 4)}\x1b[0m" if i == self.cursor else "   " + paint_status(label))
         more = ("↑" if lo else " ") + ("↓" if hi < len(items) else " ")
         pos = f"{self.cursor + 1}/{len(items)}" if items else "0/0"
-        keys = hint(labels, "walk" if self.name == "new" and self.stage != "where" else "panel")
+        keys = hint(labels, "walk" if (self.name == "new" and self.stage != "where") or self.past_agent else "panel")
         out += ["", clip(f"\x1b[2m{pos} {more}  {keys}\x1b[0m", cols + 8)]
         return "\r\n".join(out)
 

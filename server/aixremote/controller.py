@@ -52,6 +52,7 @@ class Controller:
         self.snap: dict | None = None
         self.panel: Panel | None = None
         self.menu: Menu | None = None
+        self.force_sid = ""  # a resume aixd asked us to confirm: picking it again forces it
         self.scrolled: dict[str, int] = {}
         self.consumed: set[str] = set()
         self.acc = 0
@@ -456,6 +457,7 @@ class Controller:
         cwd = (self.session(origin["pane"]) or {}).get("cwd") \
             or next((p.get("cwd") for p in snap.get("panes", []) if p.get("pane_id") == origin["pane"]), None) or ""
         self.panel = Panel(snap, agents, origin, cwd)
+        self.force_sid = ""
         self.mode = "panel"
         if self._open_window():
             self._panel_draw()
@@ -521,6 +523,12 @@ class Controller:
             self.panel.pick_agent_for_tab(cur[1][1])
             self._panel_draw()
             return  # which agent is asked next
+        elif cur and cur[1][0] == "history":
+            self._list_history(cur[1][1])
+            return  # which session is asked next
+        elif cur and cur[1][0] == "resume":
+            if not self._resume(cur[1][1]):
+                return
         elif cur and cur[1][0] in ("newhere", "newfolder", "dir", "usefolder"):
             self._new_step(cur[1])
             return  # the walk goes on in the panel
@@ -535,6 +543,34 @@ class Controller:
             if isinstance(started, dict) and started.get("pane_id"):
                 self._focus_new(started["pane_id"])
         self._leave_panel()
+
+    def _list_history(self, agent: str) -> None:
+        try:
+            past = self.aix.history(agent)
+        except (OSError, AixError, http.client.HTTPException, KeyError) as e:
+            self.say("could not list sessions", str(e))
+            return
+        self.panel.show_history(agent, past)
+        self._panel_draw()
+
+    def _resume(self, sid: str) -> bool:
+        """Go to a past session: the pane it already runs in, else resume it. False: stay in the list."""
+        entry = next((s for s in self.panel.past if s["id"] == sid), {})
+        live = entry.get("live")
+        if not live:
+            try:
+                live = self.aix.resume(self.panel.past_agent, sid, force=sid == self.force_sid)
+            except AixError as e:
+                if e.status == 409 and "resume anyway" in str(e):
+                    self.force_sid = sid
+                    self.say("active elsewhere just now", f"{self.label('approve')} again to resume anyway")
+                else:
+                    self.say("could not resume it", str(e))
+                return False
+            self.note("resumed", entry.get("title") or sid[:8])
+        if live.get("pane_id"):
+            self._focus_new(live["pane_id"])
+        return True
 
     def _new_step(self, target: tuple[str, str]) -> None:
         """One step of the 'new' walk: this folder -> agent, another folder -> browse (open a folder,
@@ -606,6 +642,10 @@ class Controller:
 
     def _panel_back(self) -> None:
         if self._new_back():
+            return
+        if self.panel.name == "history" and self.panel.past_agent:
+            self.panel.back_from_history()
+            self._panel_draw()
             return
         o = self.panel.origin
         try:

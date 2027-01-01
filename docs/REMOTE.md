@@ -114,16 +114,16 @@ double-click window (`--double-click`, 0.35 s) has run out.
 
 herdr's own focus is the cursor, driven through its socket API (it has no
 "focus the sidebar" call), so the dial "teleports" and nothing is typed into an
-agent. A floating overlay shows where you are: the four groups on top (the
+agent. A floating overlay shows where you are: the five groups on top (the
 active one lit), the items below, the cursor on a bar. It takes the keyboard
 when it opens and hands it straight back to aix.
 
 | Control | Action |
 | --- | --- |
 | Dial | Move through the current group (one detent = one item). |
-| `talk` | Next group: spaces, tabs, agents, new. |
-| `approve` | Enter: keep the new place and return to the session. On the last entry of `tabs` (`+ new tab`): ask which agent to start (claude / codex / agy) in the folder of the focused space, open it in a new tab and go to it, ready for dictation. `deny` returns to the list. In `new`: see below. |
-| `deny` | Back: return to where you were, close the overlay. Inside the `new` walk: one step back (see below). |
+| `talk` | Next group: spaces, tabs, agents, new, history. |
+| `approve` | Enter: keep the new place and return to the session. On the last entry of `tabs` (`+ new tab`): ask which agent to start (claude / codex / agy) in the folder of the focused space, open it in a new tab and go to it, ready for dictation. `deny` returns to the list. In `new` and `history`: see below. |
+| `deny` | Back: return to where you were, close the overlay. Inside the `new` walk: one step back (see below). In `history`: from a session list to the agent list. |
 | Dial click | Back to the session, keeping the place the dial moved to. |
 | Dial double click | Picker for the highlighted agent; closing it returns to the panel. |
 | Dial hold | Right-click menu of the highlighted pane; closing it returns to the panel. |
@@ -147,6 +147,17 @@ The same choice as the phone's "new session": a folder, then an agent. Nothing s
 left), roots -> step 1, step 1 -> the panel's own back (to where you were). `talk` (next group) and the dial click
 abandon the walk. No folder can be created from here (it needs typing); the phone can. If aixd refuses a folder or
 the session (outside the roots, say), a banner says why and you stay where you were.
+
+### Past sessions (the `history` group)
+
+Every past session of the installed agents, including ones started outside aix (the phone's list).
+
+1. **Agent**: `claude / codex / agy sessions`. `approve` lists them.
+2. **Session**: newest first (the latest 200), shown as date, folder, title; a running one ends in its status.
+   `approve` goes to it: its pane if it is running, else it is resumed in its folder. A session active elsewhere
+   in the last 20 seconds asks first: `approve` again resumes it anyway.
+
+`deny` steps back from the sessions to the agents.
 
 ### The right-click menu (hold)
 

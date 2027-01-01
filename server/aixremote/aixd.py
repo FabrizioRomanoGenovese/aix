@@ -103,6 +103,13 @@ class Aix:
         # the query matches no history entry, so only the small live list comes back
         return self.call("GET", "/api/sessions?q=__aixremote_no_history__", timeout=3)["live"]
 
+    def history(self, agent: str) -> list[dict]:
+        """An agent's past sessions, newest first; a running one carries its live description."""
+        return self.call("GET", "/api/sessions?agent=" + urllib.parse.quote(agent, safe=""), timeout=20)["history"]
+
+    def resume(self, agent: str, sid: str, force: bool = False) -> dict:
+        return self.call("POST", "/api/sessions/resume", {"agent": agent, "sid": sid, "force": force}, timeout=30)
+
     def info(self) -> dict:
         return self.call("GET", "/api/info", timeout=5)
 
