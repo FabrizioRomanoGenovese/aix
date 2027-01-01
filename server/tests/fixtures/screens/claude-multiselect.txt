@@ -1,0 +1,14 @@
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask  Color ✔   Extras ✔   Size   Submit
+
+  Which extras do you want included?
+  ❯ 1. [✔] Shadows
+           Adds soft drop shadows for depth.
+    2. [ ] Animations
+           Adds subtle motion on hover and load.
+    3. [ ] Icons
+           Adds small icons next to labels.
+    4. [ ] Type something else
+       Next
+
+  ↑/↓ to navigate · ←/→ to switch · space to toggle · esc to cancel

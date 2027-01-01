@@ -17,6 +17,9 @@ _RULE_RE = re.compile(r"^[\s─━—\-═_╌┄┈]{8,}$|^\s*[─━═╌]{3,
 # the option that opens a free-text answer: agy "Write-in...", claude "Type something else"
 _WRITE_IN_RE = re.compile(r"(?i)^(write[- ]in\b|type something|other\b|something else|enter (your own|a custom))")
 _HINT_RE = re.compile(r"(?i)(enter to (confirm|select)|esc to (cancel|exit)|↑/?↓|arrow keys|navigate|tab to amend|ctrl\+)")
+# a multi-select row ("❯ 1. [✔] Shadows") and the row under the list that leaves the question
+_BOX_RE = re.compile(rf"^\s*(?P<cur>[{re.escape(CURSORS)}])?\s*\d{{1,2}}[.)]\s*\[(?P<mark>[^\]])\]\s*(?P<label>.*?)\s*$")
+_NEXT_RE = re.compile(rf"^\s*(?P<cur>[{re.escape(CURSORS)}])?\s*(?P<label>Next|Submit)\s*$")
 
 
 @dataclass
@@ -37,7 +40,7 @@ class Choice:
     @property
     def write_in(self) -> int | None:
         """Index of the option that takes a typed answer, if the dialog has one."""
-        return next((i for i, o in enumerate(self.options) if _WRITE_IN_RE.match(o)), None)
+        return next((i for i, o in enumerate(self.options) if _WRITE_IN_RE.match(o.lstrip("☐☑ "))), None)
 
     def public(self) -> dict:
         return {
@@ -51,6 +54,9 @@ class Choice:
 
 def extract(screen: str) -> Choice | None:
     lines = [ln.rstrip() for ln in screen.splitlines()]
+    multi = _extract_checkboxes(lines)
+    if multi:
+        return multi
     # bottom-most cursor-marked line that looks like a list item
     cur_idx = None
     for i in range(len(lines) - 1, -1, -1):
@@ -97,7 +103,15 @@ def extract(screen: str) -> Choice | None:
         rows.append(i)
     if len(options) < 2 or cur_idx not in rows:
         return None
-    # question: up to 8 non-empty lines above the block, stopping at a rule
+    question = _question_above(lines, start)
+    hints = [ln.strip() for ln in lines[end + 1 : end + 5] if _HINT_RE.search(ln)]
+    if not hints and not numbered:
+        return None  # a bulleted transcript, not a dialog
+    return Choice(question=question, options=options, selected=rows.index(cur_idx), numbered=numbered, hints=hints)
+
+
+def _question_above(lines: list[str], start: int) -> str:
+    """Up to 8 non-empty lines above the options, stopping at a rule."""
     q: list[str] = []
     i = start - 1
     while i >= 0 and len(q) < 8:
@@ -109,10 +123,44 @@ def extract(screen: str) -> Choice | None:
         elif q and len(q) >= 3:
             break
         i -= 1
-    hints = [ln.strip() for ln in lines[end + 1 : end + 5] if _HINT_RE.search(ln)]
-    if not hints and not numbered:
-        return None  # a bulleted transcript, not a dialog
-    return Choice(question="\n".join(reversed(q)), options=options, selected=rows.index(cur_idx), numbered=numbered, hints=hints)
+    return "\n".join(reversed(q))
+
+
+def _extract_checkboxes(lines: list[str]) -> Choice | None:
+    """claude's multi-select question. Enter on a row ticks it; the "Next" / "Submit"
+    row below the list moves on, so it is offered as one more option."""
+    for end in range(len(lines) - 1, 0, -1):
+        last = _NEXT_RE.match(lines[end])
+        if not last:
+            continue
+        hints = [ln.strip() for ln in lines[end + 1 : end + 5] if _HINT_RE.search(ln)]
+        rows: list[tuple[int, re.Match]] = []
+        descs: dict[int, str] = {}
+        desc: list[str] = []
+        i = end - 1
+        while i >= 0 and lines[i].strip() and not _RULE_RE.match(lines[i]):
+            m = _BOX_RE.match(lines[i])
+            if m:
+                rows.insert(0, (i, m))
+                descs[i], desc = " ".join(desc), []
+            else:
+                desc.insert(0, lines[i].strip())  # the description under a row
+            i -= 1
+        cursors = [n for n, m in enumerate([m for _, m in rows] + [last]) if m.group("cur")]
+        if not hints or not rows or len(cursors) != 1:
+            continue
+        options = [
+            " ".join(filter(None, ["☐" if m.group("mark") == " " else "☑", m.group("label"), descs[i]]))
+            for i, m in rows
+        ]
+        return Choice(
+            question=_question_above(lines, rows[0][0]),
+            options=options + [f"{last.group('label')} →"],
+            selected=cursors[0],
+            numbered=True,
+            hints=hints,
+        )
+    return None
 
 
 def _label_col(line: str, m: re.Match) -> int:

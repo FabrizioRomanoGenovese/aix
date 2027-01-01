@@ -304,9 +304,8 @@ class Manager:
         # blocked panes: extract the dialog so the phone can render buttons
         for lv in new.values():
             if lv.status == "blocked":
-                old = self.live.get(lv.pane_id)
-                if lv.choice is None or not old or old.status != "blocked":
-                    lv.choice = await self.read_choice(lv.pane_id)
+                # read every time: a multi-question dialog stays blocked from one question to the next
+                lv.choice = await self.read_choice(lv.pane_id) or lv.choice
         changed = _fingerprint(new) != _fingerprint(self.live)
         transitions = []
         for pid, lv in new.items():
@@ -693,6 +692,7 @@ class Manager:
         if not ch:
             raise Conflict("no dialog on screen anymore")
         await self.herdr.send_keys(pane_id, ch.keys_for(index))
+        await asyncio.sleep(0.25)  # let the dialog redraw before it is read again
         lv = self.live.get(pane_id)
         if lv:
             lv.choice = None
@@ -717,6 +717,7 @@ class Manager:
         await self.herdr.send_text(pane_id, text.replace("\n", " "))
         await asyncio.sleep(0.1)
         await self.herdr.send_keys(pane_id, ["enter"])
+        await asyncio.sleep(0.25)
         if lv:
             lv.choice = None
         await self.refresh()

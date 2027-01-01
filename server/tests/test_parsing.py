@@ -47,6 +47,18 @@ def test_question_write_in_option():
     assert prompts.extract(screen("claude-perm.txt")).write_in is None
 
 
+def test_claude_multiselect():
+    c = prompts.extract(screen("claude-multiselect.txt"))
+    assert c.question.endswith("Which extras do you want included?")
+    assert c.options[0] == "☑ Shadows Adds soft drop shadows for depth."
+    assert c.options[1].startswith("☐ Animations")
+    assert c.options[3:] == ["☐ Type something else", "Next →"]
+    assert (c.selected, c.write_in) == (0, 3)
+    assert c.keys_for(2) == ["down", "down", "enter"]
+    n = prompts.extract(screen("claude-multiselect-next.txt"))
+    assert n.selected == 4 and n.options[3] == "☑ glitter"
+
+
 def test_idle_transcript_is_not_a_dialog():
     assert prompts.extract(screen("agy-after.txt")) is None
 
